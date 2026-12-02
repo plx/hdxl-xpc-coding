@@ -4,13 +4,10 @@ extension UnkeyedEncodingContainer {
 
   // MARK: - Data Elements
 
-  /// Appends an inline array's bytes as one binary-data element, without forming an
-  /// intermediate `Data`.
+  /// Appends an inline array's bytes as one binary-data element.
   ///
   /// With ``XPCEncoder`` this reaches the direct `xpc_data_create` path. With any
-  /// other encoder it falls back to encoding an equivalent `Data`, so the appended
-  /// element is interchangeable with encoding a plain `Data` at this position. The
-  /// whole array becomes a single element, not one element per byte.
+  /// other encoder the fallback copies the bytes into a `Data` value and encodes it.
   ///
   /// The bytes are read through the array's span for the duration of this call and
   /// are not referenced afterwards; the caller keeps ownership of `inlineArray`. An
@@ -89,13 +86,7 @@ extension UnkeyedEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: UnsafeMutableRawPointer(mutating: unsafeRawPointer),
-          count: count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: unsafeRawPointer, count: count))
     }
   }
 
@@ -160,13 +151,7 @@ extension UnkeyedEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: unsafeMutableRawPointer,
-          count: count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: unsafeMutableRawPointer, count: count))
     }
   }
 
@@ -210,13 +195,7 @@ extension UnkeyedEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: UnsafeMutableRawPointer(mutating: baseAddress),
-          count: unsafeRawBufferPointer.count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: baseAddress, count: unsafeRawBufferPointer.count))
     }
   }
 
@@ -259,13 +238,7 @@ extension UnkeyedEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: baseAddress,
-          count: unsafeMutableRawBufferPointer.count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: baseAddress, count: unsafeMutableRawBufferPointer.count))
     }
   }
 

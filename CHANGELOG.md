@@ -29,7 +29,11 @@ Changelog dates use `YYYY-MM-DD`.
 
 ## [Unreleased]
 
-No changes yet.
+### Fixed
+
+- `efficientlyEncodeBinaryData` now copies the caller's bytes when falling back
+  to `Data`. Encoders such as `PropertyListEncoder` can serialize the value
+  after the caller reuses or releases its buffer (#128).
 
 ## [0.1.0] - 2026-07-27
 

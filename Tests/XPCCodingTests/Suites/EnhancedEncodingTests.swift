@@ -71,6 +71,76 @@ struct EnhancedEncodingTests {
     }
   }
 
+  @Test(arguments: [BinaryEncodingMode.rawPointer, .mutableRawPointer, .rawBuffer, .mutableRawBuffer])
+  private func `binary helpers capture the bytes before the caller reuses its buffer`(mode: BinaryEncodingMode) throws {
+    let original = Data(0..<64)
+
+    func check<Value: Decodable & Equatable>(
+      _ expected: Value,
+      write: @escaping (any Encoder, UnsafeMutableRawBufferPointer) throws -> Void
+    ) throws {
+      var storage = Array(original)
+      try storage.withUnsafeMutableBytes { buffer in
+        let payload = EncodingBody { encoder in
+          buffer.copyBytes(from: original)
+          try write(encoder, buffer)
+          // Reuse the same live allocation before the encoder finishes serializing.
+          for index in buffer.indices {
+            buffer[index] = 0xFF
+          }
+        }
+        try verifyBinaryPayload(payload, expected: expected)
+      }
+    }
+
+    try check(original) { encoder, buffer in
+      var container = encoder.singleValueContainer()
+      try mode.encode(buffer: buffer, into: &container)
+    }
+    try check(KeyedDataValue(data: original)) { encoder, buffer in
+      var container = encoder.container(keyedBy: BinaryCodingKeys.self)
+      try mode.encode(buffer: buffer, into: &container, forKey: .data)
+    }
+    try check([original]) { encoder, buffer in
+      var container = encoder.unkeyedContainer()
+      try mode.encode(buffer: buffer, into: &container)
+    }
+  }
+
+  @Test
+  func `binary helpers capture a local array before it leaves scope`() throws {
+    let payload = EncodingBody { encoder in
+      let storage = [UInt8](repeating: 42, count: 4096)
+      var container = encoder.singleValueContainer()
+      try storage.withUnsafeBytes { buffer in
+        try container.efficientlyEncodeBinaryData(buffer)
+      }
+    }
+    try verifyBinaryPayload(payload, expected: Data(repeating: 42, count: 4096))
+  }
+
+  @Test
+  func `inline array helpers capture payloads larger than inline Data storage`() throws {
+    let expected = Data(repeating: 42, count: 64)
+
+    func check<Payload: Encodable, Value: Decodable & Equatable>(
+      _ makePayload: @escaping (InlineArray<64, UInt8>) -> Payload,
+      expected: Value
+    ) throws {
+      var bytes = InlineArray<64, UInt8>(repeating: 42)
+      let payload = EncodingBody { encoder in
+        bytes[0] = 42
+        try makePayload(bytes).encode(to: encoder)
+        bytes[0] = 0
+      }
+      try verifyBinaryPayload(payload, expected: expected)
+    }
+
+    try check(SingleValueInlineArrayPayload.init, expected: expected)
+    try check(KeyedInlineArrayPayload.init, expected: KeyedDataValue(data: expected))
+    try check(UnkeyedInlineArrayPayload.init, expected: [expected])
+  }
+
   @Test
   func `generated binary helper payloads preserve bytes`() throws {
     for bytes in generatedBytePayloads(count: 32, maximumLength: 96) {
@@ -375,6 +445,25 @@ struct EnhancedEncodingTests {
 
 // MARK: - Binary Payloads
 
+private struct EncodingBody: Encodable {
+  let body: (any Encoder) throws -> Void
+
+  func encode(to encoder: any Encoder) throws {
+    try body(encoder)
+  }
+}
+
+private func verifyBinaryPayload<Value: Decodable & Equatable>(
+  _ payload: some Encodable,
+  expected: Value,
+  sourceLocation: SourceLocation = #_sourceLocation
+) throws {
+  let plist = try PropertyListEncoder().encode(payload)
+  #expect(try PropertyListDecoder().decode(Value.self, from: plist) == expected, sourceLocation: sourceLocation)
+  let object = try XPCEncoder.standard.encode(payload)
+  #expect(try XPCDecoder.standard.decode(Value.self, from: object) == expected, sourceLocation: sourceLocation)
+}
+
 private enum BinaryCodingKeys: String, CodingKey {
   case data
   case elements
@@ -421,28 +510,18 @@ private enum BinaryEncodingMode: CaseIterable, Sendable, CustomStringConvertible
   }
 
   func encode(
-    bytes: [UInt8],
+    buffer: UnsafeMutableRawBufferPointer,
     into container: inout any SingleValueEncodingContainer
   ) throws {
     switch self {
     case .rawPointer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
-      }
+      try container.efficientlyEncodeBinaryData(UnsafeRawBufferPointer(buffer).baseAddress, count: buffer.count)
     case .mutableRawPointer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
-      }
+      try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
     case .rawBuffer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer)
-      }
+      try container.efficientlyEncodeBinaryData(UnsafeRawBufferPointer(buffer))
     case .mutableRawBuffer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer)
-      }
+      try container.efficientlyEncodeBinaryData(buffer)
     case .nilRawPointer:
       let pointer: UnsafeRawPointer? = nil
       try container.efficientlyEncodeBinaryData(pointer, count: 0)
@@ -461,37 +540,27 @@ private enum BinaryEncodingMode: CaseIterable, Sendable, CustomStringConvertible
   }
 
   func encode<Key: CodingKey>(
-    bytes: [UInt8],
+    buffer: UnsafeMutableRawBufferPointer,
     into container: inout KeyedEncodingContainer<Key>,
     forKey key: Key
   ) throws {
     switch self {
     case .rawPointer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(
-          buffer.baseAddress,
-          count: buffer.count,
-          forKey: key
-        )
-      }
+      try container.efficientlyEncodeBinaryData(
+        UnsafeRawBufferPointer(buffer).baseAddress,
+        count: buffer.count,
+        forKey: key
+      )
     case .mutableRawPointer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(
-          buffer.baseAddress,
-          count: buffer.count,
-          forKey: key
-        )
-      }
+      try container.efficientlyEncodeBinaryData(
+        buffer.baseAddress,
+        count: buffer.count,
+        forKey: key
+      )
     case .rawBuffer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer, forKey: key)
-      }
+      try container.efficientlyEncodeBinaryData(UnsafeRawBufferPointer(buffer), forKey: key)
     case .mutableRawBuffer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer, forKey: key)
-      }
+      try container.efficientlyEncodeBinaryData(buffer, forKey: key)
     case .nilRawPointer:
       let pointer: UnsafeRawPointer? = nil
       try container.efficientlyEncodeBinaryData(pointer, count: 0, forKey: key)
@@ -512,28 +581,18 @@ private enum BinaryEncodingMode: CaseIterable, Sendable, CustomStringConvertible
   }
 
   func encode(
-    bytes: [UInt8],
+    buffer: UnsafeMutableRawBufferPointer,
     into container: inout any UnkeyedEncodingContainer
   ) throws {
     switch self {
     case .rawPointer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
-      }
+      try container.efficientlyEncodeBinaryData(UnsafeRawBufferPointer(buffer).baseAddress, count: buffer.count)
     case .mutableRawPointer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
-      }
+      try container.efficientlyEncodeBinaryData(buffer.baseAddress, count: buffer.count)
     case .rawBuffer:
-      try bytes.withUnsafeBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer)
-      }
+      try container.efficientlyEncodeBinaryData(UnsafeRawBufferPointer(buffer))
     case .mutableRawBuffer:
-      var mutableBytes = bytes
-      try mutableBytes.withUnsafeMutableBytes { buffer in
-        try container.efficientlyEncodeBinaryData(buffer)
-      }
+      try container.efficientlyEncodeBinaryData(buffer)
     case .nilRawPointer:
       let pointer: UnsafeRawPointer? = nil
       try container.efficientlyEncodeBinaryData(pointer, count: 0)
@@ -558,7 +617,10 @@ private struct SingleValueBinaryPayload: Encodable {
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.singleValueContainer()
-    try mode.encode(bytes: bytes, into: &container)
+    var storage = bytes
+    try storage.withUnsafeMutableBytes { buffer in
+      try mode.encode(buffer: buffer, into: &container)
+    }
   }
 }
 
@@ -568,7 +630,10 @@ private struct KeyedBinaryPayload: Encodable {
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.container(keyedBy: BinaryCodingKeys.self)
-    try mode.encode(bytes: bytes, into: &container, forKey: .data)
+    var storage = bytes
+    try storage.withUnsafeMutableBytes { buffer in
+      try mode.encode(buffer: buffer, into: &container, forKey: .data)
+    }
   }
 }
 
@@ -578,7 +643,10 @@ private struct UnkeyedBinaryPayload: Encodable {
 
   func encode(to encoder: any Encoder) throws {
     var container = encoder.unkeyedContainer()
-    try mode.encode(bytes: bytes, into: &container)
+    var storage = bytes
+    try storage.withUnsafeMutableBytes { buffer in
+      try mode.encode(buffer: buffer, into: &container)
+    }
   }
 }
 
