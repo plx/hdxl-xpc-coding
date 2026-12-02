@@ -30,6 +30,13 @@ enum BenchmarkCLI {
       let outputPath = parser.value(for: "--output") ?? ".build/benchmarks/latest.json"
       let smoke = parser.flag("--smoke")
       let filters = parser.values(for: "--filter")
+      let dictionarySize = try parser.integer(for: "--dictionary-size", default: 0, minimum: 1)
+      let dictionaryShape = parser.value(for: "--dictionary-shape")
+      guard dictionarySize > 0 || dictionaryShape == nil,
+        dictionarySize == 0 || !smoke
+      else {
+        throw CLIError("--dictionary-shape requires --dictionary-size, which selects a separate suite from --smoke.")
+      }
       let warmupCount = try parser.integer(
         for: "--warmup",
         default: smoke ? 1 : 2,
@@ -47,7 +54,10 @@ enum BenchmarkCLI {
       )
       try parser.requireExhausted()
 
-      var scenarios = try BenchmarkScenarios.all(smokeOnly: smoke)
+      var scenarios =
+        try dictionarySize == 0
+        ? BenchmarkScenarios.all(smokeOnly: smoke)
+        : DictionaryScaling.scenarios(count: dictionarySize, shape: dictionaryShape ?? "sequential")
       if !filters.isEmpty {
         scenarios = scenarios.filter { scenario in
           filters.contains { scenario.name.contains($0) }
@@ -136,7 +146,8 @@ enum BenchmarkCLI {
 
       list
       run [--output PATH] [--warmup N] [--samples N]
-          [--target-sample-ms MS] [--filter TEXT ...] [--smoke]
+          [--target-sample-ms MS] [--filter TEXT ...]
+          [--smoke | --dictionary-size N [--dictionary-shape sequential|reversed|random|prefix]]
       compare BASELINE.json CANDIDATE.json [--threshold-percent PERCENT]
       self-test
     """
