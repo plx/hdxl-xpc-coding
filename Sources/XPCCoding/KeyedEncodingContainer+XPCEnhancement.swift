@@ -4,12 +4,10 @@ extension KeyedEncodingContainer {
 
   // MARK: - Inline Arrays
 
-  /// Encodes an inline array's bytes as binary data for `key`, without forming an
-  /// intermediate `Data`.
+  /// Encodes an inline array's bytes as binary data for `key`.
   ///
   /// With ``XPCEncoder`` this reaches the direct `xpc_data_create` path. With any
-  /// other encoder it falls back to encoding an equivalent `Data`, so the encoded
-  /// entry is interchangeable with encoding a plain `Data` for the same key.
+  /// other encoder the fallback copies the bytes into a `Data` value and encodes it.
   ///
   /// The bytes are read through the array's span for the duration of this call and
   /// are not referenced afterwards; the caller keeps ownership of `inlineArray`. An
