@@ -74,9 +74,9 @@ struct PercentEscapeRegressionTests {
     }
   }
 
-  @Test
-  func `dictionary keys remain distinct and support all keyed operations`() throws {
-    let source = [
+  @Test(arguments: [0, 1_024])
+  func `dictionary keys remain distinct and support all keyed operations`(padding: Int) throws {
+    var source = [
       "\0": 1,
       "%00": 2,
       "%": 3,
@@ -84,6 +84,9 @@ struct PercentEscapeRegressionTests {
       "%41": 5,
       "x%\u{301}41": 6,
     ]
+    for index in 0..<padding {
+      source["pad\(index)"] = index
+    }
     let codec = percentEscapeCodec()
     let encoded = try codec.encode(source)
 

@@ -43,21 +43,21 @@ struct StrictUTF8DecodingTests {
     }
   }
 
-  @Test(
-    arguments: [
-      XPCDecoder.StringKeyStrategy.passthrough,
-      .percentEscape,
-    ]
-  )
+  @Test(arguments: XPCDecoder.StringKeyStrategy.allCases, [0, 1_024])
   func `malformed dictionary keys fail before allKeys is exposed`(
-    strategy: XPCDecoder.StringKeyStrategy
+    strategy: XPCDecoder.StringKeyStrategy,
+    padding: Int
   ) throws {
     let decoder = XPCDecoder(stringKeyStrategy: strategy)
+    let dictionary = dictionaryWithMalformedUTF8Key()
+    for index in 0..<padding {
+      xpc_dictionary_set_int64(dictionary, "pad\(index)", 0)
+    }
 
     do {
       let result = try decoder.decode(
         StrictUTF8KeyProbe.self,
-        from: dictionaryWithMalformedUTF8Key()
+        from: dictionary
       )
       Issue.record(
         "Expected keyed-container creation to reject malformed UTF-8."
@@ -144,46 +144,23 @@ struct StrictUTF8DecodingTests {
     )
   }
 
-  @Test(
-    arguments: [
-      XPCDecoder.StringKeyStrategy.passthrough,
-      .percentEscape,
-    ]
-  )
+  @Test(arguments: XPCDecoder.StringKeyStrategy.allCases, [0, 1_024])
   func `canonically-equivalent valid Unicode keys remain distinct`(
-    strategy: XPCDecoder.StringKeyStrategy
+    strategy: XPCDecoder.StringKeyStrategy,
+    padding: Int
   ) throws {
-    let dictionary = xpc_dictionary_create(nil, nil, 0)
-    "é".withCString {
-      xpc_dictionary_set_value(
-        dictionary,
-        $0,
-        xpc_int64_create(1)
-      )
+    let dictionary = xpc_dictionary_create_empty()
+    for index in 0..<padding {
+      xpc_dictionary_set_int64(dictionary, "pad\(index)", 0)
     }
-    "e\u{301}".withCString {
-      xpc_dictionary_set_value(
-        dictionary,
-        $0,
-        xpc_int64_create(2)
-      )
-    }
+    xpc_dictionary_set_int64(dictionary, "é", 1)
+    xpc_dictionary_set_int64(dictionary, "e\u{301}", 2)
 
-    let result = try XPCDecoder(
-      stringKeyStrategy: strategy
-    ).decode(
-      ExactUnicodeKeyProbe.self,
-      from: dictionary
-    )
-    #expect(result.observations.count == 2)
+    let result = try XPCDecoder(stringKeyStrategy: strategy).decode(ExactUnicodeKeyProbe.self, from: dictionary)
+    #expect(result.observations.count == padding + 2)
     #expect(result.observations.allSatisfy { $0.isContained })
-    #expect(Set(result.observations.map(\.value)) == [1, 2])
-    #expect(
-      Set(result.observations.map(\.unicodeScalars)) == [
-        [0xE9],
-        [0x65, 0x301],
-      ]
-    )
+    #expect(result.observations.filter { $0.value == 1 }.map(\.unicodeScalars) == [[0xE9]])
+    #expect(result.observations.filter { $0.value == 2 }.map(\.unicodeScalars) == [[0x65, 0x301]])
   }
 
   @Test
