@@ -64,6 +64,24 @@ The object count is intentionally useful for tracking `Data` representation
 amplification. It describes the in-memory XPC object graph, not a stable wire
 format or a compatibility promise.
 
+## Dictionary size series
+
+`--dictionary-size` selects a separate suite for one map with 1 through 65,536
+entries. It measures incremental and bulk XPC construction, repeated XPC lookup,
+XPC enumeration, and codec encode, full decode, and one-field decode under both
+key strategies. The optional `--dictionary-shape` accepts `sequential`,
+`reversed`, `random`, or `prefix`.
+
+```sh
+for n in 8 64 256 1024 4096 16384 65536; do
+  SWIFT_DETERMINISTIC_HASHING=1 just benchmark --dictionary-size "$n" \
+    --warmup 3 --samples 9 --output ".build/benchmarks/dictionary-$n.json"
+done
+```
+
+The [dictionary investigation](DictionaryScaling.md) includes the raw reports,
+memory measurements, and the practical encoding limit observed on macOS 27.
+
 ## Compare
 
 Capture both reports on the same machine under comparable conditions:
