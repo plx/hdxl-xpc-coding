@@ -324,6 +324,31 @@ struct DecoderResourceLimitTests {
   }
 
   @Test
+  func `indexed reads preserve passthrough aliases and charge each child visit`() throws {
+    let dictionary = xpc_dictionary_create_empty()
+    xpc_dictionary_set_int64(dictionary, "value", 7)
+    for index in 0..<1_024 {
+      xpc_dictionary_set_int64(dictionary, "pad\(index)", 0)
+    }
+    func limits(nodes: Int) -> XPCDecoder.ResourceLimits {
+      resourceLimits(
+        maximumContainerElementCount: 1_025,
+        maximumTotalNodeCount: nodes,
+        maximumCumulativeByteCount: 8_192
+      )
+    }
+    let decoder = XPCDecoder(stringKeyStrategy: .passthrough, resourceLimits: limits(nodes: 3))
+    let reads = try decoder.decode(RepeatedKeyReads.self, from: dictionary)
+    #expect(reads.values == [7, 7])
+    #expect(!reads.containsMissing)
+
+    decoder.resourceLimits = limits(nodes: 2)
+    try requireResourceLimit(named: "maximumTotalNodeCount", codingPath: ["value\0tail"]) {
+      _ = try decoder.decode(RepeatedKeyReads.self, from: dictionary)
+    }
+  }
+
+  @Test
   func `cumulative string-byte boundary is shared by siblings`() throws {
     let strings = createXPCArray([xpcString("abcd"), xpcString("efgh")])
 
@@ -516,6 +541,25 @@ private struct AllKeysProbe: Decodable {
   init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: Key.self)
     self.keys = container.allKeys.map(\.stringValue)
+  }
+}
+
+private struct RepeatedKeyReads: Decodable {
+  enum Keys: String, CodingKey {
+    case value
+    case alias = "value\0tail"
+    case missing
+  }
+
+  let values: [Int]
+  let containsMissing: Bool
+
+  init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: Keys.self)
+    // This key type can represent only one of the dictionary's stored keys.
+    _ = container.allKeys
+    containsMissing = container.contains(.missing)
+    values = try [container.decode(Int.self, forKey: .value), container.decode(Int.self, forKey: .alias)]
   }
 }
 
