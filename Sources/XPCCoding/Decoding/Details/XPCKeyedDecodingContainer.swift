@@ -34,6 +34,9 @@ internal final class XPCKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCon
   /// Strictly-decoded key strings, cached before this container is exposed.
   internal let validatedKeyStrings: [String]
 
+  private var valuesForIndex: [xpc_object_t]?
+  private var valuesByKeyBytes: [Data: xpc_object_t]?
+
   /// The recursive decoding depth of this dictionary below the root object.
   internal let depth: Int
 
@@ -79,7 +82,7 @@ internal final class XPCKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCon
     }
 
     let depth = depth ?? decoder.depth
-    let validatedKeyStrings = try decoder.decodingState.validateDictionary(
+    let validated = try decoder.decodingState.validateDictionary(
       underlyingXPCDictionary,
       stringKeyStrategy: decoder.stringKeyStrategy,
       codingPath: codingPath
@@ -87,7 +90,8 @@ internal final class XPCKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCon
 
     self.decoder = decoder
     self.underlyingXPCDictionary = underlyingXPCDictionary
-    self.validatedKeyStrings = validatedKeyStrings
+    self.validatedKeyStrings = validated.keys
+    self.valuesForIndex = validated.valuesForIndex
     self.codingPath = codingPath
     self.depth = depth
   }
@@ -100,7 +104,17 @@ internal final class XPCKeyedDecodingContainer<Key: CodingKey>: KeyedDecodingCon
   /// implementations generally request known keys directly without reading
   /// `allKeys`.
   internal var allKeys: [Key] {
-    validatedKeyStrings.compactMap {
+    if let valuesForIndex {
+      // XPC distinguishes canonically equivalent UTF-8 spellings. The strict
+      // percent transform is reversible, so decoded bytes also identify a key.
+      var index = [Data: xpc_object_t](minimumCapacity: valuesForIndex.count)
+      for (key, value) in zip(validatedKeyStrings, valuesForIndex) {
+        index[Data(key.utf8)] = value
+      }
+      self.valuesByKeyBytes = index
+      self.valuesForIndex = nil
+    }
+    return validatedKeyStrings.compactMap {
       Key(stringValue: $0)
     }
   }
@@ -283,7 +297,18 @@ extension XPCKeyedDecodingContainer {
 
   /// Locates the XPC object for `key`, returning `nil` when absent.
   internal func possibleXPCObject(for key: CodingKey) -> xpc_object_t? {
-    key.withUTF8CString(stringKeyStrategy: stringKeyStrategy) { keyCString in
+    if let valuesByKeyBytes {
+      switch stringKeyStrategy {
+      case .passthrough:
+        // Preserve C-string lookup's truncation at the first embedded NUL.
+        return key.stringValue.withCString {
+          valuesByKeyBytes[Data(bytes: $0, count: strlen($0))]
+        }
+      case .percentEscape:
+        return valuesByKeyBytes[Data(key.stringValue.utf8)]
+      }
+    }
+    return key.withUTF8CString(stringKeyStrategy: stringKeyStrategy) { keyCString in
       xpc_dictionary_get_value(underlyingXPCDictionary, keyCString)
     }
   }

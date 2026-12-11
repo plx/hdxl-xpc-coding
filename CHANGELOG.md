@@ -29,7 +29,11 @@ Changelog dates use `YYYY-MM-DD`.
 
 ## [Unreleased]
 
-No changes yet.
+### Changed
+
+- Faster full decoding of large XPC dictionaries. Keyed containers with at
+  least 1,024 entries can reuse validated keys and values for subsequent reads.
+  See the [timing and memory measurements](Benchmarks/DictionaryScaling.md).
 
 ## [0.1.0] - 2026-07-27
 

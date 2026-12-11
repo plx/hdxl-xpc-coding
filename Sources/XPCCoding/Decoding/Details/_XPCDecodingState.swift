@@ -63,7 +63,7 @@ internal final class _XPCDecodingState {
     _ dictionary: xpc_object_t,
     stringKeyStrategy: XPCDecoder.StringKeyStrategy,
     codingPath: [any CodingKey]
-  ) throws(DecodingError) -> [String] {
+  ) throws(DecodingError) -> (keys: [String], valuesForIndex: [xpc_object_t]?) {
     let elementCount = xpc_dictionary_get_count(dictionary)
     try validateContainerElementCount(
       elementCount,
@@ -72,8 +72,16 @@ internal final class _XPCDecodingState {
 
     var keyStrings: [String] = []
     keyStrings.reserveCapacity(elementCount)
+    // Keep the value beside its validated key for wide containers. A reader
+    // that requests allKeys can then index them without rescanning XPC input.
+    // See Benchmarks/DictionaryScaling.md for measurements at the cutoff.
+    var valuesForIndex: [xpc_object_t]?
+    if elementCount >= 1_024 {
+      valuesForIndex = []
+      valuesForIndex?.reserveCapacity(elementCount)
+    }
     var validationError: DecodingError?
-    xpc_dictionary_apply(dictionary) { keyCString, _ in
+    xpc_dictionary_apply(dictionary) { keyCString, value in
       guard validationError == nil else {
         return false
       }
@@ -141,6 +149,7 @@ internal final class _XPCDecodingState {
           decodedKey = key
         }
 
+        valuesForIndex?.append(value)
         keyStrings.append(decodedKey)
         return true
       } catch let error as DecodingError {
@@ -154,7 +163,7 @@ internal final class _XPCDecodingState {
     if let validationError {
       throw validationError
     }
-    return keyStrings
+    return (keyStrings, valuesForIndex)
   }
 
   /// Checks an XPC string or data-backed string before its bytes are copied.
