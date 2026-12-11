@@ -2,11 +2,10 @@ import Foundation
 
 extension SingleValueEncodingContainer {
 
-  /// Encodes an inline array's bytes as binary data, without forming an intermediate `Data`.
+  /// Encodes an inline array's bytes as binary data.
   ///
   /// With ``XPCEncoder`` this reaches the direct `xpc_data_create` path. With any
-  /// other encoder it falls back to encoding an equivalent `Data`, so the encoded
-  /// result is interchangeable with encoding a plain `Data` at this position.
+  /// other encoder the fallback copies the bytes into a `Data` value and encodes it.
   ///
   /// The bytes are read through the array's span for the duration of this call and
   /// are not referenced afterwards; the caller keeps ownership of `inlineArray`. An
@@ -82,13 +81,7 @@ extension SingleValueEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: UnsafeMutableRawPointer(mutating: unsafeRawPointer),
-          count: count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: unsafeRawPointer, count: count))
     }
   }
 
@@ -151,13 +144,7 @@ extension SingleValueEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: unsafeMutableRawPointer,
-          count: count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: unsafeMutableRawPointer, count: count))
     }
   }
 
@@ -200,13 +187,7 @@ extension SingleValueEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: UnsafeMutableRawPointer(mutating: baseAddress),
-          count: unsafeRawBufferPointer.count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: baseAddress, count: unsafeRawBufferPointer.count))
     }
   }
 
@@ -248,13 +229,7 @@ extension SingleValueEncodingContainer {
         try encode(Data())
         return
       }
-      try encode(
-        Data(
-          bytesNoCopy: baseAddress,
-          count: unsafeMutableRawBufferPointer.count,
-          deallocator: .none
-        )
-      )
+      try encode(Data(bytes: baseAddress, count: unsafeMutableRawBufferPointer.count))
     }
   }
 
